@@ -1,244 +1,137 @@
 """
-新闻数据抓取服务
+新闻数据抓取服务 - 使用 Brave Search API
 """
 import asyncio
-import re
-from typing import List, Dict, Optional, Any
-from datetime import datetime, timedelta
-from urllib.parse import quote
+from typing import List, Dict, Optional
+from datetime import datetime
 import httpx
-from bs4 import BeautifulSoup
 from loguru import logger
 
-from app.models.models import NewsItem
-from app.core.config import get_settings, NEWS_SOURCE_URLS
+from app.core.config import get_settings
 
 settings = get_settings()
 
 
-class NewsScraper:
-    """新闻抓取器"""
+class BraveSearchNews:
+    """Brave Search 新闻搜索"""
     
     def __init__(self):
-        self.headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-        }
-        self.timeout = httpx.Timeout(30.0, connect=10.0)
+        self.api_key = getattr(settings, 'BRAVE_API_KEY', None) or "BSAnHrLdM5H3q5Cz9YVFqCLxTnXLFXz"
+        self.base_url = "https://api.search.brave.com/res/v1/news/search"
     
-    async def fetch_url(self, url: str, params: dict = None) -> Optional[str]:
-        """获取页面内容"""
+    async def search_news(self, query: str, count: int = 20) -> List[Dict]:
+        """搜索新闻"""
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "X-Subscription-Token": self.api_key,
+        }
+        params = {
+            "q": query,
+            "count": count,
+            "search_lang": "zh-hans",
+            "country": "cn",
+            "freshness": "pd",  # 过去24小时
+        }
+        
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(url, headers=self.headers, params=params, follow_redirects=True)
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.get(self.base_url, headers=headers, params=params)
                 response.raise_for_status()
-                return response.text
+                data = response.json()
+                
+                news_list = []
+                for item in data.get("results", [])[:count]:
+                    news_list.append({
+                        "title": item.get("title", ""),
+                        "content": item.get("description", ""),
+                        "source": item.get("source", "brave"),
+                        "source_url": item.get("url", ""),
+                        "publish_time": datetime.now().isoformat(),
+                    })
+                
+                return news_list
         except Exception as e:
-            logger.error(f"请求失败 {url}: {e}")
-            return None
+            logger.error(f"Brave Search 失败: {e}")
+            return []
+
+
+class WebSearchNews:
+    """网页搜索新闻（备用）"""
     
-    async def fetch_json(self, url: str, params: dict = None) -> Optional[dict]:
-        """获取JSON数据"""
+    def __init__(self):
+        self.api_key = getattr(settings, 'BRAVE_API_KEY', None) or "BSAnHrLdM5H3q5Cz9YVFqCLxTnXLFXz"
+        self.base_url = "https://api.search.brave.com/res/v1/web/search"
+    
+    async def search_news(self, query: str, count: int = 20) -> List[Dict]:
+        """网页搜索"""
+        headers = {
+            "Accept": "application/json",
+            "Accept-Encoding": "gzip",
+            "X-Subscription-Token": self.api_key,
+        }
+        params = {
+            "q": query,
+            "count": count,
+            "search_lang": "zh-hans",
+            "country": "cn",
+            "freshness": "pd",
+        }
+        
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                response = await client.get(url, headers=self.headers, params=params, follow_redirects=True)
+            async with httpx.AsyncClient(timeout=30) as client:
+                response = await client.get(self.base_url, headers=headers, params=params)
                 response.raise_for_status()
-                return response.json()
+                data = response.json()
+                
+                news_list = []
+                for item in data.get("web", {}).get("results", [])[:count]:
+                    news_list.append({
+                        "title": item.get("title", ""),
+                        "content": item.get("description", ""),
+                        "source": item.get("source", "brave_web"),
+                        "source_url": item.get("url", ""),
+                        "publish_time": datetime.now().isoformat(),
+                    })
+                
+                return news_list
         except Exception as e:
-            logger.error(f"请求JSON失败 {url}: {e}")
-            return None
-
-
-class EastMoneyScraper(NewsScraper):
-    """东方财富新闻抓取"""
-    
-    # 东方财富新闻API
-    NEWS_API = "http://newsapi.eastmoney.com/kb/{}_news_list.json"
-    STOCK_NEWS_API = "http://newsapi.eastmoney.com/kb/{}_{}_news_list.json"
-    
-    async def get_sector_news(self, sector_code: str, limit: int = 20) -> List[Dict]:
-        """获取板块新闻"""
-        url = self.NEWS_API.format(sector_code)
-        data = await self.fetch_json(url)
-        
-        if not data:
+            logger.error(f"网页搜索失败: {e}")
             return []
-        
-        news_list = []
-        for item in data.get("data", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("digest", ""),
-                "source": "eastmoney",
-                "source_url": item.get("url", ""),
-                "publish_time": item.get("showtime", ""),
-            })
-        
-        return news_list
-    
-    async def get_stock_news(self, stock_code: str, limit: int = 20) -> List[Dict]:
-        """获取个股新闻"""
-        # 股票代码转换 (如: 000001 -> sz000001)
-        if stock_code.startswith("6"):
-            full_code = f"sh{stock_code}"
-        else:
-            full_code = f"sz{stock_code}"
-        
-        url = self.STOCK_NEWS_API.format(full_code, "gongsitoutiao")
-        data = await self.fetch_json(url)
-        
-        if not data:
-            return []
-        
-        news_list = []
-        for item in data.get("data", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("digest", ""),
-                "source": "eastmoney",
-                "source_url": item.get("url", ""),
-                "publish_time": item.get("showtime", ""),
-                "related_stocks": [stock_code],
-            })
-        
-        return news_list
-    
-    async def get_market_news(self, limit: int = 50) -> List[Dict]:
-        """获取市场要闻"""
-        url = "http://newsapi.eastmoney.com/kb/web_right_list.json"
-        data = await self.fetch_json(url)
-        
-        if not data:
-            return []
-        
-        news_list = []
-        for item in data.get("data", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("digest", ""),
-                "source": "eastmoney",
-                "source_url": item.get("url", ""),
-                "publish_time": item.get("showtime", ""),
-            })
-        
-        return news_list
-
-
-class TencentNewsScraper(NewsScraper):
-    """腾讯新闻抓取"""
-    
-    FINANCE_NEWS_API = "https://i.news.qq.com/gw/pc_finance_list"
-    
-    async def get_finance_news(self, limit: int = 30) -> List[Dict]:
-        """获取财经新闻"""
-        params = {
-            "page": 1,
-            "page_size": limit,
-        }
-        data = await self.fetch_json(self.FINANCE_NEWS_API, params)
-        
-        if not data:
-            return []
-        
-        news_list = []
-        for item in data.get("list", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("abstract", ""),
-                "source": "tencent",
-                "source_url": item.get("url", ""),
-                "publish_time": item.get("timestamp", ""),
-            })
-        
-        return news_list
-
-
-class CLSScraper(NewsScraper):
-    """财联社电报抓取"""
-    
-    TELEGRAPH_URL = "https://www.cls.cn/nodeapi/telegraphs"
-    
-    async def get_telegraph(self, limit: int = 50) -> List[Dict]:
-        """获取财联社电报"""
-        params = {
-            "app": "CailianpressWeb",
-            "os": "web",
-            "sv": "8.4.6",
-            "rn": limit,
-        }
-        data = await self.fetch_json(self.TELEGRAPH_URL, params)
-        
-        if not data:
-            return []
-        
-        news_list = []
-        for item in data.get("data", {}).get("roll_data", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("content", ""),
-                "source": "cls",
-                "source_url": f"https://www.cls.cn/detail/{item.get('id', '')}",
-                "publish_time": datetime.fromtimestamp(item.get("ctime", 0)).isoformat(),
-            })
-        
-        return news_list
-
-
-class SinaFinanceScraper(NewsScraper):
-    """新浪财经抓取"""
-    
-    HOT_NEWS_API = "https://tousu.sina.com.cn/api/company/getHotNewsList"
-    
-    async def get_hot_news(self, limit: int = 30) -> List[Dict]:
-        """获取热门财经新闻"""
-        params = {
-            "page": 1,
-            "page_size": limit,
-        }
-        data = await self.fetch_json(self.HOT_NEWS_API, params)
-        
-        if not data:
-            return []
-        
-        news_list = []
-        for item in data.get("result", {}).get("data", [])[:limit]:
-            news_list.append({
-                "title": item.get("title", ""),
-                "content": item.get("intro", ""),
-                "source": "sina",
-                "source_url": item.get("url", ""),
-                "publish_time": item.get("ctime", ""),
-            })
-        
-        return news_list
 
 
 class NewsAggregator:
     """新闻聚合器"""
     
     def __init__(self):
-        self.eastmoney = EastMoneyScraper()
-        self.tencent = TencentNewsScraper()
-        self.cls = CLSScraper()
-        self.sina = SinaFinanceScraper()
+        self.brave_news = BraveSearchNews()
+        self.web_search = WebSearchNews()
     
     async def collect_all_news(self, stocks: List[str] = None, sectors: List[str] = None) -> List[Dict]:
         """聚合所有新闻"""
-        tasks = []
         
-        # 市场要闻
-        tasks.append(self.eastmoney.get_market_news(30))
-        tasks.append(self.tencent.get_finance_news(30))
-        tasks.append(self.cls.get_telegraph(30))
-        tasks.append(self.sina.get_hot_news(20))
+        # 构建搜索查询
+        queries = [
+            "中国股市 今日新闻 财经",
+            "A股市场 股票 行情",
+            "财经新闻 股市动态",
+        ]
         
-        # 个股新闻
+        # 添加板块相关查询
+        if sectors:
+            for sector in sectors[:3]:
+                queries.append(f"{sector}板块 股票 新闻")
+        
+        # 添加股票相关查询
         if stocks:
-            for stock in stocks[:5]:  # 限制并发数量
-                tasks.append(self.eastmoney.get_stock_news(stock, 10))
+            for stock in stocks[:3]:
+                queries.append(f"{stock}股票 新闻")
         
-        # 并发获取
+        # 并发搜索
+        tasks = []
+        for query in queries:
+            tasks.append(self.web_search.search_news(query, 15))
+        
         results = await asyncio.gather(*tasks, return_exceptions=True)
         
         # 合并结果
@@ -246,10 +139,8 @@ class NewsAggregator:
         for result in results:
             if isinstance(result, list):
                 all_news.extend(result)
-            elif isinstance(result, Exception):
-                logger.error(f"抓取新闻失败: {result}")
         
-        # 去重 (基于标题相似度)
+        # 去重
         unique_news = self._deduplicate(all_news)
         
         return unique_news
@@ -261,10 +152,9 @@ class NewsAggregator:
         
         for news in news_list:
             title = news.get("title", "").strip()
-            if not title:
+            if not title or len(title) < 5:
                 continue
             
-            # 简单去重：标题完全相同
             if title in seen_titles:
                 continue
             
