@@ -1,11 +1,12 @@
 """
-AI分析与新闻处理服务
+AI分析与新闻处理服务 - 支持多种AI后端
 """
 import asyncio
 from typing import List, Dict, Optional
 from datetime import datetime
 from loguru import logger
 import re
+import json
 
 from app.core.config import get_settings
 
@@ -13,24 +14,81 @@ settings = get_settings()
 
 
 class AIAnalyzer:
-    """AI分析服务"""
+    """AI分析服务 - 支持多种后端"""
     
     def __init__(self):
-        self.api_key = settings.OPENAI_API_KEY
-        self.model = settings.OPENAI_MODEL
+        self.backend = settings.AI_BACKEND.lower()
+        self.api_key = self._get_api_key()
+        self.model = self._get_model()
+        self.base_url = self._get_base_url()
         self._client = None
+    
+    def _get_api_key(self) -> Optional[str]:
+        """获取对应后端的API Key"""
+        if settings.AI_API_KEY:
+            return settings.AI_API_KEY
+        
+        backend_keys = {
+            "openai": settings.OPENAI_API_KEY if hasattr(settings, 'OPENAI_API_KEY') else None,
+            "deepseek": settings.DEEPSEEK_API_KEY,
+            "zhipu": settings.ZHIPU_API_KEY,
+            "qwen": settings.QWEN_API_KEY,
+            "ollama": None,  # 本地不需要key
+        }
+        return backend_keys.get(self.backend)
+    
+    def _get_model(self) -> str:
+        """获取对应后端的模型名称"""
+        if settings.AI_MODEL and settings.AI_MODEL != "deepseek-chat":
+            return settings.AI_MODEL
+        
+        default_models = {
+            "openai": "gpt-4-turbo-preview",
+            "deepseek": "deepseek-chat",
+            "zhipu": "glm-4",
+            "qwen": "qwen-turbo",
+            "ollama": "llama3",
+        }
+        return default_models.get(self.backend, "deepseek-chat")
+    
+    def _get_base_url(self) -> str:
+        """获取对应后端的API地址"""
+        if settings.AI_BASE_URL:
+            return settings.AI_BASE_URL
+        
+        backend_urls = {
+            "openai": "https://api.openai.com/v1",
+            "deepseek": "https://api.deepseek.com/v1",
+            "zhipu": "https://open.bigmodel.cn/api/paas/v4",
+            "qwen": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            "ollama": settings.OLLAMA_BASE_URL,
+        }
+        return backend_urls.get(self.backend, "https://api.deepseek.com/v1")
     
     @property
     def client(self):
-        """延迟初始化OpenAI客户端"""
-        if self._client is None and self.api_key:
+        """延迟初始化客户端（OpenAI兼容接口）"""
+        if self._client is None:
             from openai import AsyncOpenAI
-            self._client = AsyncOpenAI(api_key=self.api_key)
+            
+            if self.backend == "ollama":
+                # Ollama 本地部署
+                self._client = AsyncOpenAI(
+                    base_url=f"{self.base_url}/v1",
+                    api_key="ollama",  # Ollama 不需要真实key
+                )
+            else:
+                # 其他兼容 OpenAI 接口的服务
+                self._client = AsyncOpenAI(
+                    base_url=self.base_url,
+                    api_key=self.api_key,
+                )
         return self._client
     
     async def summarize_news(self, news_items: List[Dict], max_items: int = 20) -> str:
         """生成新闻摘要"""
-        if not self.client:
+        if not self.api_key and self.backend != "ollama":
+            logger.warning(f"AI后端 {self.backend} 未配置API Key，使用备选方案")
             return self._fallback_summary(news_items)
         
         # 构建新闻文本
@@ -69,7 +127,7 @@ class AIAnalyzer:
             )
             return response.choices[0].message.content
         except Exception as e:
-            logger.error(f"AI摘要生成失败: {e}")
+            logger.error(f"AI摘要生成失败 ({self.backend}): {e}")
             return self._fallback_summary(news_items)
     
     def _fallback_summary(self, news_items: List[Dict]) -> str:
@@ -84,7 +142,7 @@ class AIAnalyzer:
     
     async def analyze_sentiment(self, text: str) -> str:
         """分析情感倾向"""
-        if not self.client:
+        if not self.api_key and self.backend != "ollama":
             return "neutral"
         
         try:
@@ -107,7 +165,7 @@ class AIAnalyzer:
     
     async def extract_entities(self, text: str) -> Dict:
         """提取实体（股票代码、板块、公司名）"""
-        if not self.client:
+        if not self.api_key and self.backend != "ollama":
             return {"stocks": [], "sectors": [], "companies": []}
         
         prompt = f"""从以下文本中提取：
@@ -131,7 +189,6 @@ class AIAnalyzer:
                 temperature=0.1,
                 max_tokens=200,
             )
-            import json
             return json.loads(response.choices[0].message.content)
         except Exception as e:
             logger.error(f"实体提取失败: {e}")

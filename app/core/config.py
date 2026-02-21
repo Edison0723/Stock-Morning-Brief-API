@@ -27,9 +27,17 @@ class Settings(BaseSettings):
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 7  # 7天
     
-    # OpenAI 配置
-    OPENAI_API_KEY: Optional[str] = None
-    OPENAI_MODEL: str = "gpt-4-turbo-preview"
+    # AI 配置 (支持多种后端)
+    AI_BACKEND: str = "deepseek"  # openai / deepseek / zhipu / qwen / ollama
+    AI_API_KEY: Optional[str] = None
+    AI_BASE_URL: Optional[str] = None  # 自定义 API 地址
+    AI_MODEL: str = "deepseek-chat"  # 模型名称
+
+    # 各后端默认配置
+    DEEPSEEK_API_KEY: Optional[str] = None
+    ZHIPU_API_KEY: Optional[str] = None  # 智谱AI
+    QWEN_API_KEY: Optional[str] = None  # 通义千问
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
     
     # 钉钉推送配置
     DINGTALK_WEBHOOK: Optional[str] = None
