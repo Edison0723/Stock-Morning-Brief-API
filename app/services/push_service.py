@@ -26,9 +26,10 @@ class PushService:
 class FeishuPusher(PushService):
     """飞书推送"""
     
-    def __init__(self, app_id: str = None, app_secret: str = None):
-        self.app_id = app_id or settings.FEISHU_APP_ID
-        self.app_secret = app_secret or settings.FEISHU_APP_SECRET
+    def __init__(self, app_id: str = None, app_secret: str = None, webhook: str = None):
+        self.app_id = app_id or getattr(settings, 'FEISHU_APP_ID', None)
+        self.app_secret = app_secret or getattr(settings, 'FEISHU_APP_SECRET', None)
+        self.webhook = webhook or getattr(settings, 'FEISHU_WEBHOOK', None)
         self.base_url = "https://open.feishu.cn/open-apis"
         self._tenant_access_token = None
     
@@ -82,8 +83,10 @@ class FeishuPusher(PushService):
     
     async def send(self, content: str, webhook_url: str = None, **kwargs) -> bool:
         """发送消息"""
-        if webhook_url:
-            return await self.send_webhook(webhook_url, content)
+        # 优先使用传入的 webhook_url，其次使用配置的 webhook
+        url = webhook_url or self.webhook
+        if url:
+            return await self.send_webhook(url, content)
         return False
 
 
@@ -216,8 +219,5 @@ class PushDispatcher:
             logger.warning("邮件推送暂未实现")
             return False
         else:
-            # 默认尝试飞书
-            if webhook:
-                return await self.feishu.send(content, webhook_url=webhook)
-            logger.warning(f"用户 {user.username} 未配置推送渠道")
-            return False
+            # 默认尝试飞书（使用配置的全局 webhook）
+            return await self.feishu.send(content, webhook_url=webhook)

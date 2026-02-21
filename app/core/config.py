@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     # 飞书推送配置
     FEISHU_APP_ID: Optional[str] = None
     FEISHU_APP_SECRET: Optional[str] = None
+    FEISHU_WEBHOOK: Optional[str] = None  # 飞书群机器人 Webhook
     
     # 微信推送配置
     WECHAT_APP_ID: Optional[str] = None
