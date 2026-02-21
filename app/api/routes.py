@@ -21,6 +21,7 @@ from app.services.brief_service import BriefService, BriefGenerator
 from app.services.news_scraper import NewsAggregator
 from app.services.ai_analyzer import NewsVerifier
 from app.services.push_service import PushDispatcher
+from app.services.chat_service import get_chat_service
 
 # 创建路由
 router = APIRouter()
@@ -248,6 +249,88 @@ async def get_latest_news(
         return verified_news[:limit]
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"获取新闻失败: {str(e)}")
+
+
+# ==================== AI 对话 ====================
+
+@router.post("/chat", response_model=dict)
+async def chat_with_ai(
+    message: dict,
+    current_user: User = Depends(get_current_active_user),
+    db: AsyncSession = Depends(get_db)
+):
+    """与 AI 对话"""
+    user_message = message.get("message", "")
+    history = message.get("history", [])
+    
+    if not user_message:
+        raise HTTPException(status_code=400, detail="消息不能为空")
+    
+    # 获取用户订阅作为上下文
+    sub_service = SubscriptionService(db)
+    subscriptions = await sub_service.get_user_subscriptions(current_user.id)
+    
+    context = ""
+    if subscriptions:
+        stocks = [s.sub_name for s in subscriptions if s.sub_type == "stock"]
+        sectors = [s.sub_name for s in subscriptions if s.sub_type == "sector"]
+        if stocks:
+            context += f"关注股票：{', '.join(stocks)}\n"
+        if sectors:
+            context += f"关注板块：{', '.join(sectors)}"
+    
+    # AI 对话
+    chat_service = get_chat_service()
+    reply = await chat_service.answer_question(user_message, context=context)
+    
+    return {
+        "reply": reply,
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+
+@router.post("/chat/analyze-stock", response_model=dict)
+async def analyze_stock(
+    request: dict,
+    current_user: User = Depends(get_current_active_user)
+):
+    """AI 分析股票"""
+    stock_code = request.get("stock_code", "")
+    stock_name = request.get("stock_name", "")
+    
+    if not stock_code:
+        raise HTTPException(status_code=400, detail="股票代码不能为空")
+    
+    chat_service = get_chat_service()
+    analysis = await chat_service.analyze_stock(stock_code, stock_name)
+    
+    return {
+        "stock_code": stock_code,
+        "stock_name": stock_name,
+        "analysis": analysis,
+        "timestamp": datetime.utcnow().isoformat()
+    }
+
+
+@router.post("/chat/analyze-sector", response_model=dict)
+async def analyze_sector(
+    request: dict,
+    current_user: User = Depends(get_current_active_user)
+):
+    """AI 分析板块"""
+    sector_name = request.get("sector_name", "")
+    
+    if not sector_name:
+        raise HTTPException(status_code=400, detail="板块名称不能为空")
+    
+    chat_service = get_chat_service()
+    analysis = await chat_service.analyze_sector(sector_name)
+    
+    return {
+        "sector_name": sector_name,
+        "analysis": analysis,
+        "timestamp": datetime.utcnow().isoformat()
+    }
 
 
 # ==================== 系统相关 ====================
