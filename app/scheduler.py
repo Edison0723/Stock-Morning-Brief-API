@@ -7,10 +7,12 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from loguru import logger
 import pytz
-
-# 添加父目录到路径
 import sys
-sys.path.insert(0, "/app")
+import os
+
+# 添加项目根目录到路径
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, project_root)
 
 from app.core.database import async_session_maker, init_db
 from app.models.models import User

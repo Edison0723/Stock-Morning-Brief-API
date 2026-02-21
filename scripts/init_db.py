@@ -3,7 +3,11 @@
 """
 import asyncio
 import sys
-sys.path.insert(0, "/app")
+import os
+
+# 添加项目根目录到 Python 路径
+project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, project_root)
 
 from app.core.database import async_session_maker, init_db
 from app.core.auth import get_password_hash
@@ -93,7 +97,8 @@ async def main():
     admin = await init_admin()
     
     # 添加示例订阅
-    await add_demo_subscriptions(admin.id)
+    if admin:
+        await add_demo_subscriptions(admin.id)
     
     print("\n🎉 初始化完成!")
     print("\n📋 后续步骤:")
