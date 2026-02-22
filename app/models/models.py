@@ -140,6 +140,9 @@ class Brief(Base):
     
     # 时间戳
     created_at = Column(DateTime, server_default=func.now())
+    
+    # 关系
+    user = relationship("User", back_populates="briefs")
 
 
 class APILog(Base):
